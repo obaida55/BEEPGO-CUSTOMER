@@ -22,4 +22,6 @@ jobs:
         run: flutter test 2>&1 | tail -25; exit ${PIPESTATUS[0]}
       - name: Debug build
         if: always()
-        run: flutter build apk --debug 2>&1 | tail -25; exit ${PIPESTATUS[0]}
+        run: |
+          mkdir -p ~/.gradle && echo 'org.gradle.jvmargs=-Xmx6G -XX:MaxMetaspaceSize=1500m' >> ~/.gradle/gradle.properties
+          flutter build apk --debug --target-platform android-arm64 2>&1 | tail -25; exit ${PIPESTATUS[0]}
