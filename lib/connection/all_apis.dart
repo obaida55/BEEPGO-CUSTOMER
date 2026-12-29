@@ -14,6 +14,7 @@ import 'package:beepgo_customer/connection/response/routes_response.dart';
 import 'package:beepgo_customer/connection/response/trip_search_v2_response.dart';
 import 'package:beepgo_customer/model/constant.dart';
 import 'package:beepgo_customer/model/driver_rating_status.dart';
+import 'package:beepgo_customer/model/promo_code.dart';
 import 'package:beepgo_customer/model/reservation.dart';
 import 'package:beepgo_customer/model/route_details.dart';
 import 'package:beepgo_customer/model/user.dart';
@@ -1123,6 +1124,7 @@ class AllApis {
                 throw Exception("unauthenticated");
             }
             else {
+                _checkPromoError(resp.statusCode, body);
                 var error = body["message"];
                 // If the server did not return a 200 OK response,
                 // then throw an exception.
@@ -1130,65 +1132,10 @@ class AllApis {
             }
         }
         catch(e){
-            if (e is OtpRequiredException || e is OnlinePaymentsDisabledException || e is TooManyRequestsException || e is AccountNotFoundException) rethrow;
+            if (e is PromoCodeError || e is OtpRequiredException || e is OnlinePaymentsDisabledException || e is TooManyRequestsException || e is AccountNotFoundException) rethrow;
             throw Exception(e.toString());
         }
     }
-
-    //apply promo code
-    Future<double> applyPromoCode(String? token, String? promoCode, {int? tripSearchResultID, int? plannedTripID, double? price}) async {
-        final uri = getFullUrl('api/coupons/apply-coupon');
-
-        final params = <String, String>{
-            'coupon_code': promoCode ?? '',
-            'price': price?.toString() ?? '0.0',
-        };
-        if (tripSearchResultID != null) {
-            params['trip_search_result_id'] = tripSearchResultID.toString();
-        }
-        if (plannedTripID != null) {
-            params['planned_trip_id'] = plannedTripID.toString();
-        }
-
-
-        Response resp = await http.post(uri,
-            headers: {
-                'Content-Type': 'application/json',
-                'Accept': 'application/json',
-                'Authorization': 'Bearer $token',
-            },
-            body: jsonEncode(params))
-            .timeout(Duration(seconds: Constant.timeOut),
-            onTimeout: () {
-                // time has run out, do what you wanted to do
-                throw Exception('Time out. Please try again later');
-            },
-        ).catchError((e) {
-            throw Exception(e.toString());
-        });
-        await _checkCommonError(resp);
-
-        if (resp.statusCode == 200) {
-            // If the server did return a 200 OK response,
-            var body = jsonDecode(resp.body);
-            var discount = body["discount"];
-            // then parse the JSON.
-            return discount;
-        }
-        else {
-            if (resp.statusCode == 401 && resp.reasonPhrase == "Unauthorized") {
-                throw Exception("unauthenticated");
-            }
-            else {
-                var body = jsonDecode(resp.body);
-                var error = body["error"];
-                // If the server did not return a 200 OK response,
-                // then throw an exception.
-                throw Exception(error.toString());
-            }
-        }
-    }
-
 
     Future<DeleteAccountResult> requestDeleteAccount(String token) async {
         final uri = getFullUrl('api/users/request-delete-customer');
@@ -1986,6 +1933,7 @@ class AllApis {
         required String startDate,
         required String paymentMethod,
         String? tripId,
+        String? promoCode,
         bool policyAccepted = false,
     }) async {
         final uri = getFullUrl('api/route-subscription-passes/purchase');
@@ -1997,6 +1945,7 @@ class AllApis {
             'pickup_stop_id': int.tryParse(startStopId) ?? startStopId,
             'dropoff_stop_id': int.tryParse(endStopId) ?? endStopId,
             'starts_at': startDate,
+            if (promoCode != null) 'coupon_code': promoCode,
             // the customer ticked "I read the cancellation and compensation policy"
             if (policyAccepted) 'policy_accepted': true,
             // the server accepts only lowercase 'wallet' or 'cash'; a card-paid pass sends none
@@ -2033,8 +1982,16 @@ class AllApis {
         } else if (resp.statusCode == 401 && resp.reasonPhrase == "Unauthorized") {
             throw Exception("unauthenticated");
         } else {
+            _checkPromoError(resp.statusCode, body);
             var error = body is Map ? (body["errors"] ?? body["message"]) : "Failed to purchase pass";
             throw Exception(error.toString());
+        }
+    }
+
+    // the promo code was refused while paying: nothing was booked
+    void _checkPromoError(int status, dynamic body) {
+        if (body is Map && PromoCodeError.isPromoReason(body['code'])) {
+            throw PromoCodeError(status, body['code'].toString(), body['message']?.toString() ?? '');
         }
     }
 
@@ -2070,6 +2027,7 @@ class AllApis {
         } else if (resp.statusCode == 401 && resp.reasonPhrase == "Unauthorized") {
             throw Exception("unauthenticated");
         } else {
+            _checkPromoError(resp.statusCode, body);
             var error = body is Map ? (body["errors"] ?? body["message"]) : "Failed to pay with wallet";
             throw Exception(error.toString());
         }

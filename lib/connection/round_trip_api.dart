@@ -201,12 +201,14 @@ class RoundTripApi {
     String key, {
     // terms section 2 (children): child_seats_count, infants_count, minors_accompanied_confirmed
     Map<String, dynamic>? passengers,
+    String? promoCode,
   }) => _request(
     'round-trips/book',
     body: {
       'quote_token': quote,
       'payment_method': paymentMethod,
       'idempotency_key': key,
+      'coupon_code': ?promoCode,
       ...?passengers,
     },
   );
@@ -220,6 +222,7 @@ class RoundTripApi {
     required String date,
     String? paymentMethod,
     int? returnId,
+    String? promoCode,
   }) => _request(
     'route-subscription-passes/$action',
     body: {
@@ -232,6 +235,7 @@ class RoundTripApi {
       if (paymentMethod != null) 'payment_method': paymentMethod,
       // the chosen return departure: its seat is guaranteed for the period too
       'return_planned_trip_id': ?returnId,
+      'coupon_code': ?promoCode,
     },
   );
 

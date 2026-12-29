@@ -1,4 +1,5 @@
 import 'package:beepgo_customer/connection/all_apis.dart';
+import 'package:beepgo_customer/connection/promo_code_api.dart';
 import 'package:beepgo_customer/connection/round_trip_api.dart';
 import 'package:beepgo_customer/gui/languages/language_constants.dart';
 import 'package:beepgo_customer/gui/screens/pin_code_verification_screen.dart';
@@ -8,7 +9,10 @@ import 'package:beepgo_customer/model/waitlist.dart';
 import 'package:beepgo_customer/gui/screens/booking_confirmation_screen.dart';
 import 'package:beepgo_customer/gui/screens/regular_subscription_pass_screen.dart';
 import 'package:beepgo_customer/gui/widgets/round_trip_badge.dart';
+import 'package:beepgo_customer/gui/widgets/in_app_banner.dart';
 import 'package:beepgo_customer/gui/widgets/passenger_rules_card.dart';
+import 'package:beepgo_customer/gui/widgets/promo_code_card.dart';
+import 'package:beepgo_customer/model/promo_code.dart';
 import 'package:beepgo_customer/gui/widgets/card_payment_flow.dart';
 import 'package:beepgo_customer/model/subscription_pass.dart';
 import 'package:beepgo_customer/model/trip_occurrence_item.dart';
@@ -59,6 +63,8 @@ class _RoundTripCheckoutScreenState extends State<RoundTripCheckoutScreen> {
   late int _payment = _onlinePaymentsEnabled ? 0 : 1;
   bool _saving = false, _retrySamePayment = false, _refreshQuote = false;
   SubscriptionPass? _paidPass;
+  final GlobalKey<PromoCodeCardState> _promoCardKey = GlobalKey<PromoCodeCardState>();
+  AppliedPromoCode? _promo;
   // terms section 2 (children), ordinary round trips only
   int _childSeats = 0, _infants = 0;
   bool _minorsConfirmed = false;
@@ -126,6 +132,7 @@ class _RoundTripCheckoutScreenState extends State<RoundTripCheckoutScreen> {
     String action,
     String period, {
     String? paymentMethod,
+    String? promoCode,
   }) =>
       widget.api.subscriptionPlan(
         action,
@@ -136,10 +143,43 @@ class _RoundTripCheckoutScreenState extends State<RoundTripCheckoutScreen> {
         date: widget.plannedDate,
         paymentMethod: paymentMethod,
         returnId: widget.returnId,
+        promoCode: promoCode,
       );
+
+  Future<AppliedPromoCode> _checkPromoCode(String code) =>
+      PromoCodeApi(widget.api.token, client: widget.api.client).check(
+        code,
+        widget.subscription
+            ? {
+                'kind': 'subscription',
+                'pass_type': 'round_trip',
+                'period_type': _period,
+                'planned_trip_id': widget.outboundId,
+                'return_planned_trip_id': widget.returnId,
+                'pickup_stop_id': widget.pickupId,
+                'dropoff_stop_id': widget.dropoffId,
+                'starts_at': widget.plannedDate,
+              }
+            : {'kind': 'round_trip', 'quote_token': _fare?['quote_token']},
+      );
+
+  /// Total after the promo code.
+  Object? _payable(Object? total) {
+    final amount = num.tryParse('$total');
+    if (_promo == null || amount == null) return total;
+    return (amount - _promo!.discount).clamp(0, double.infinity);
+  }
 
   Future<void> _confirm() async {
     if (_saving || _bookingReference != null) return;
+    // the promo code is checked before anything is paid; a retry of the same payment keeps its code
+    final promoCard = _promoCardKey.currentState;
+    if (_paidPass == null && promoCard != null && promoCard.hasCode) {
+      final ready = await promoCard.readyToPay(
+        recheckApplied: !_retrySamePayment && _pendingPassId == null,
+      );
+      if (!ready || !mounted || _saving) return;
+    }
     setState(() {
       _saving = true;
       _message = null;
@@ -147,7 +187,7 @@ class _RoundTripCheckoutScreenState extends State<RoundTripCheckoutScreen> {
     try {
       if (!widget.subscription) {
         final token = _fare!['quote_token'] as String;
-        final booking = await widget.api.book(token, _payment, token, passengers: {
+        final booking = await widget.api.book(token, _payment, token, promoCode: _promo?.code, passengers: {
           'child_seats_count': _childSeats.clamp(0, PassengerRulesCard.maxChildSeats(widget.seats)),
           'infants_count': _infants.clamp(0, PassengerRulesCard.maxInfants(widget.seats, _childSeats)),
           'minors_accompanied_confirmed': _minorsConfirmed,
@@ -169,6 +209,7 @@ class _RoundTripCheckoutScreenState extends State<RoundTripCheckoutScreen> {
             'purchase',
             period,
             paymentMethod: 'cash',
+            promoCode: _promo?.code,
           );
           final passJson = purchase['pass'] as Map<String, dynamic>;
           _pendingPassId = passJson['id'].toString();
@@ -203,15 +244,26 @@ class _RoundTripCheckoutScreenState extends State<RoundTripCheckoutScreen> {
         if (_pendingPassId == null) {
           // Waitlist spec P-01..P-06: every outbound and return trip of the period must be available
           if (!await _subscriptionAvailable(period)) return;
-          final purchase = await _requestPlan('purchase', period);
+          final purchase = await _requestPlan('purchase', period, promoCode: _promo?.code);
           final pass = purchase['pass'] as Map<String, dynamic>;
           _pendingPassId = pass['id'].toString();
           final confirmedPrice = num.parse(pass['total_price'].toString());
           final pricing = _plans[period]!['pricing'] as Map<String, dynamic>;
-          if (confirmedPrice != num.parse(pricing['total_price'].toString())) {
+          if (confirmedPrice != num.parse(_payable(pricing['total_price']).toString())) {
+            final newPricing = Map<String, dynamic>.from(purchase['pricing'] as Map);
+            if (_promo != null && newPricing['price_before_promo'] != null) {
+              final before = double.parse(newPricing['price_before_promo'].toString());
+              newPricing['total_price'] = before;
+              _promo = AppliedPromoCode(
+                code: _promo!.code,
+                priceBefore: before,
+                discount: before - confirmedPrice,
+                priceAfter: confirmedPrice.toDouble(),
+              );
+            }
             _plans[period] = {
               ..._plans[period]!,
-              'pricing': purchase['pricing'],
+              'pricing': newPricing,
               'allowances': pass['allowances'] ?? _plans[period]!['allowances'],
             };
             _message = 'سعر الاشتراك اتغير. راجع السعر الجديد قبل الدفع.';
@@ -248,6 +300,13 @@ class _RoundTripCheckoutScreenState extends State<RoundTripCheckoutScreen> {
       }
       _retrySamePayment = false;
     } on RoundTripApiError catch (error) {
+      if (PromoCodeError.isPromoReason(error.code)) {
+        // nothing was paid: show the full price again, a new pass is priced on the next try
+        _pendingPassId = null;
+        _retrySamePayment = false;
+        _promoCardKey.currentState?.refuse(PromoCodeError(error.status, error.code, error.message));
+        return;
+      }
       if (error.status == 403 && error.code == 'otp_required') {
         if (!PinCodeVerificationScreen.isCurrentlyOpen && mounted) {
           Navigator.push(
@@ -359,8 +418,20 @@ class _RoundTripCheckoutScreenState extends State<RoundTripCheckoutScreen> {
   void _reload() => setState(() {
     _message = null;
     _refreshQuote = false;
-    _review = _load();
+    _review = _load().then((_) => _recheckPromo());
   });
+
+  /// A new price was loaded: ask again what the applied code takes off.
+  Future<void> _recheckPromo() async {
+    final code = _promo?.code;
+    if (code == null) return;
+    try {
+      _promo = await _checkPromoCode(code);
+    } on PromoCodeError catch (e) {
+      _promo = null;
+      InAppBanner.show(title: e.text(true), type: InAppBannerType.error);
+    }
+  }
 
   String _amount(Object? value, [Object? currency]) {
     final amount = num.tryParse('$value')?.toStringAsFixed(2) ?? '—';
@@ -732,6 +803,21 @@ class _RoundTripCheckoutScreenState extends State<RoundTripCheckoutScreen> {
           SizedBox(height: 16.h),
         ],
 
+        // Promo code — same box as the one-way checkout
+        if (_paidPass == null && _cashPendingPass == null && _bookingReference == null) ...[
+          _sectionTitle('كود الخصم'),
+          SizedBox(height: 10.h),
+          PromoCodeCard(
+            key: _promoCardKey,
+            applied: _promo,
+            enabled: !locked && !_refreshQuote,
+            check: _checkPromoCode,
+            onChanged: (promo) => setState(() => _promo = promo),
+            formatAmount: _amount,
+          ),
+          SizedBox(height: 16.h),
+        ],
+
         // Price summary (`MOBILE-05`)
         _sectionTitle('تفاصيل السعر'),
         SizedBox(height: 10.h),
@@ -747,7 +833,8 @@ class _RoundTripCheckoutScreenState extends State<RoundTripCheckoutScreen> {
               pricing['return_total_fare'],
               currency: pricing['currency'],
             ),
-          ], 'الإجمالي • ${widget.seats} مقعد', pricing['total_fare'], pricing['currency'])
+            if (_promo != null) _promoRow(),
+          ], 'الإجمالي • ${widget.seats} مقعد', _payable(pricing['total_fare']), pricing['currency'])
         else if (_period != null && _plans[_period] != null)
           _planPriceCard(_plans[_period]!),
 
@@ -847,7 +934,12 @@ class _RoundTripCheckoutScreenState extends State<RoundTripCheckoutScreen> {
     final pricing = quote['pricing'] as Map;
     final selected = _period == period;
     return GestureDetector(
-      onTap: locked ? null : () => setState(() => _period = period),
+      onTap: locked || _period == period
+          ? null
+          : () {
+              setState(() => _period = period);
+              _promoCardKey.currentState?.recheck();
+            },
       child: _optionShell(
         selected: selected,
         child: Row(
@@ -1010,12 +1102,19 @@ class _RoundTripCheckoutScreenState extends State<RoundTripCheckoutScreen> {
           pricing['discount_amount'],
           isDiscount: true,
         ),
+        if (_promo != null) _promoRow(),
       ],
       'الإجمالي',
-      pricing['total_price'],
+      _payable(pricing['total_price']),
       null,
     );
   }
+
+  Widget _promoRow() => _priceRow(
+    'كود الخصم (${_promo!.code})',
+    _promo!.discount,
+    isDiscount: true,
+  );
 
   Widget _messageBanner() {
     final bool ok = _paidPass != null || _cashPendingPass != null;
@@ -1091,7 +1190,7 @@ class _RoundTripCheckoutScreenState extends State<RoundTripCheckoutScreen> {
               ),
               SizedBox(height: 2.h),
               Text(
-                _amount(total, pricing?['currency']),
+                _amount(_payable(total), pricing?['currency']),
                 style: TextStyle(
                   fontSize: 19.sp,
                   fontWeight: FontWeight.w900,

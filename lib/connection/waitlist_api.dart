@@ -8,8 +8,9 @@ import 'package:http/http.dart' as http;
 class WaitlistApiError implements Exception {
   final int status;
   final String message;
+  final String? code;
 
-  const WaitlistApiError(this.status, this.message);
+  const WaitlistApiError(this.status, this.message, {this.code});
 
   @override
   String toString() => message;
@@ -66,6 +67,7 @@ class WaitlistApi {
         response.statusCode,
         (payload is Map ? payload['message'] : null)?.toString() ??
             'تعذر إكمال الطلب.',
+        code: payload is Map ? payload['code']?.toString() : null,
       );
     }
     return payload['data'];
@@ -154,8 +156,8 @@ class WaitlistApi {
   }
 
   /// Creates the pending pass that keeps the held seats; returns the purchase payload.
-  Future<Map<String, dynamic>> checkout(int id) async {
-    final data = await _request('subscription-waitlist/$id/checkout', body: {});
+  Future<Map<String, dynamic>> checkout(int id, {String? promoCode}) async {
+    final data = await _request('subscription-waitlist/$id/checkout', body: {'coupon_code': promoCode});
     return Map<String, dynamic>.from(data as Map);
   }
 

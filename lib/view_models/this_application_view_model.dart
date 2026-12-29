@@ -47,6 +47,7 @@ import '../gui/screens/reservations_screen.dart';
 import '../gui/screens/booking_confirmation_screen.dart';
 import '../model/payment_info.dart';
 import '../model/place.dart';
+import '../model/promo_code.dart';
 import '../model/reservation.dart';
 import '../model/route_info.dart';
 import '../model/seat.dart';
@@ -1532,6 +1533,8 @@ class ThisApplicationViewModel extends ChangeNotifier {
 
   /////////////////////Pay//////////////////////////////////////
   LoadingState payForTripLoadingState = LoadingState();
+  // set when the server refused the promo code while paying
+  PromoCodeError? payForTripPromoError;
   void payForTripEndpoint(
     BuildContext? context, {
     int? tripSearchResultID,
@@ -1562,6 +1565,7 @@ class ThisApplicationViewModel extends ChangeNotifier {
       debugPrint('[Payment Debug] idempotency_key: $idempotencyKey');
     }
 
+    payForTripPromoError = null;
     callEndpoint(_apiService.payForTrip(
       apiToken!,
       tripSearchResultID: tripSearchResultID,
@@ -1582,7 +1586,10 @@ class ThisApplicationViewModel extends ChangeNotifier {
       childSeatsCount: childSeatsCount,
       infantsCount: infantsCount,
       minorsAccompaniedConfirmed: minorsAccompaniedConfirmed,
-    ),
+    ).onError<PromoCodeError>((e, stackTrace) {
+      payForTripPromoError = e;
+      Error.throwWithStackTrace(e, stackTrace);
+    }),
         payForTripLoadingState, this,
             (resp) {
           if (resp.success) {
@@ -1675,23 +1682,6 @@ class ThisApplicationViewModel extends ChangeNotifier {
     if (ok) {
       await signOut();
     }
-  }
-
-  /////////////////////////apply promo code ///////////////////////////////
-  LoadingState applyPromoCodeLoadingState = LoadingState();
-  double? promoCodeDiscount;
-  void applyPromoCodeEndpoint(String? promoCode, {int? tripSearchResultID, int? plannedTripID, double? price, required BuildContext context})
-  { // Apply promo code
-    if (apiToken == null) return;
-
-    callEndpoint(_apiService.applyPromoCode(apiToken!, promoCode, tripSearchResultID: tripSearchResultID, plannedTripID: plannedTripID, price: price),
-        applyPromoCodeLoadingState, this, (resp) {
-      applyPromoCodeLoadingState.setError(null);
-      promoCodeDiscount = resp;
-      //round to 2 decimal places
-      promoCodeDiscount = double.parse((promoCodeDiscount!).toStringAsFixed(2));
-      InAppBanner.show(title: 'Promo code applied successfully.', type: InAppBannerType.success);
-    });
   }
 
 /////////////////////////////UserPublicProfile///////////////////////////////
@@ -1954,6 +1944,7 @@ class ThisApplicationViewModel extends ChangeNotifier {
     required String startDate,
     required String paymentMethod,
     String? tripId,
+    String? promoCode,
     bool policyAccepted = false,
   }) async {
     if (apiToken == null) throw Exception("unauthenticated");
@@ -1966,6 +1957,7 @@ class ThisApplicationViewModel extends ChangeNotifier {
       startDate: startDate,
       paymentMethod: paymentMethod,
       tripId: tripId,
+      promoCode: promoCode,
       policyAccepted: policyAccepted,
     );
   }

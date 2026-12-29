@@ -35,7 +35,10 @@ import 'reservations_screen.dart';
 import 'regular_subscription_success_screen.dart';
 import 'booking_confirmation_screen.dart';
 import 'subscription_availability_screen.dart';
+import 'package:beepgo_customer/connection/promo_code_api.dart';
 import 'package:beepgo_customer/connection/waitlist_api.dart';
+import 'package:beepgo_customer/gui/widgets/promo_code_card.dart';
+import 'package:beepgo_customer/model/promo_code.dart';
 import 'package:beepgo_customer/model/waitlist.dart';
 import 'package:beepgo_customer/connection/all_apis.dart';
 
@@ -89,11 +92,16 @@ class PayForTripScreenState extends State<PayForTripScreen> {
   // subscriptions: the cancellation & compensation policy must be accepted before paying
   bool _policyAccepted = false;
   SubscriptionPass? _pendingSubscriptionPass;
+  // promo code the pending pass was priced with
+  String? _pendingPassPromoCode;
   // departure picked on the availability screen instead of the original one
   int? _altSubscriptionTripId;
 
   BuildContext? myBuildContext;
-  TextEditingController promoCodeTextEditingController = TextEditingController();
+  final GlobalKey<PromoCodeCardState> _promoCardKey = GlobalKey<PromoCodeCardState>();
+  AppliedPromoCode? _promo;
+  // a payment with this code already went out (its answer may have been lost)
+  bool _paymentSent = false;
   PayMethod payMethod = PayMethod.WALLET;
   String selectedPaymentOption = "Wallet"; // Wallet, Credit Card, Apple Pay, Fawry
   late String _idempotencyKey;
@@ -206,8 +214,7 @@ class PayForTripScreenState extends State<PayForTripScreen> {
     _regenerateIdempotencyKey();
     thisAppModel.payForTripLoadingState.error = null;
     thisAppModel.payForTripLoadingState.loadError = null;
-    thisAppModel.applyPromoCodeLoadingState.error = null;
-    thisAppModel.promoCodeDiscount = null;
+    thisAppModel.payForTripPromoError = null;
 
     selectedStartPlace = widget.startPlace;
     selectedDestinationPlace = widget.destinationPlace;
@@ -309,14 +316,16 @@ class PayForTripScreenState extends State<PayForTripScreen> {
     return Consumer<ThisApplicationViewModel>(
       builder: (context, thisApplicationViewModel, child) {
         myBuildContext = context;
-        if (thisAppModel.applyPromoCodeLoadingState.loadingFinished() &&
-            thisAppModel.applyPromoCodeLoadingState.error != null) {
+        final promoError = thisAppModel.payForTripPromoError;
+        if (promoError != null && thisAppModel.payForTripLoadingState.loadingFinished()) {
+          // the server refused the promo code: nothing was booked, show the full price again
+          thisAppModel.payForTripPromoError = null;
+          thisAppModel.payForTripLoadingState.error = null;
+          thisAppModel.payForTripLoadingState.loadError = null;
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            showErrorToast(context, thisAppModel.applyPromoCodeLoadingState.error!);
-            thisAppModel.applyPromoCodeLoadingState.error = null;
+            if (mounted) _promoCardKey.currentState?.refuse(promoError);
           });
-        }
-        if (thisAppModel.payForTripLoadingState.loadingFinished()) {
+        } else if (thisAppModel.payForTripLoadingState.loadingFinished()) {
               final error = thisAppModel.payForTripLoadingState.error ?? 
                   (thisAppModel.payForTripLoadingState.loadError is String 
                       ? thisAppModel.payForTripLoadingState.loadError as String 
@@ -367,10 +376,10 @@ class PayForTripScreenState extends State<PayForTripScreen> {
                       if (!_useSubscriptionPass) ...[
                         _buildPaymentMethodsSection(),
                         SizedBox(height: 16.h),
-                        if (paymentFlowType != PaymentFlowType.subscriptionPass) ...[
-                          _buildPromoCodeSection(thisApplicationViewModel),
-                          SizedBox(height: 16.h),
-                        ],
+                        _buildSectionTitle(translation(context)?.promoCode ?? 'Promo Code'),
+                        SizedBox(height: 10.h),
+                        _buildPromoCodeSection(thisApplicationViewModel),
+                        SizedBox(height: 16.h),
                       ] else ...[
                         _buildSubscriptionPassOption(),
                         SizedBox(height: 16.h),
@@ -970,6 +979,7 @@ class PayForTripScreenState extends State<PayForTripScreen> {
       matchedDistanceKm = matchResult.distanceKm;
       segmentError = matchResult.errorMessage;
     });
+    _promoCardKey.currentState?.recheck();
 
     if (paymentFlowType == PaymentFlowType.trip) {
       final hasSub = widget.tripSearchResult?.route?.availableForSubscription == true ||
@@ -1279,85 +1289,48 @@ class PayForTripScreenState extends State<PayForTripScreen> {
   }
 
   Widget _buildPromoCodeSection(ThisApplicationViewModel vm) {
-    return Container(
-      padding: EdgeInsets.all(12.r),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16.r),
-        border: Border.all(color: const Color(0xFFEFF2F6)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: TextField(
-              controller: promoCodeTextEditingController,
-              style: TextStyle(fontSize: 13.sp, fontWeight: FontWeight.w600, color: AppTheme.primary),
-              decoration: InputDecoration(
-                hintText: translation(context)?.enterPromoCode ?? "Enter Promo Code",
-                hintStyle: TextStyle(color: AppTheme.normalGrey.withOpacity(0.5), fontSize: 13.sp),
-                border: InputBorder.none,
-                prefixIcon: Icon(Icons.card_giftcard_rounded, color: AppTheme.primary, size: 20.sp),
-              ),
-            ),
-          ),
-          SizedBox(width: 10.w),
-          SizedBox(
-            height: 40.h,
-            child: ElevatedButton(
-              onPressed: () {
-                final tripSearchResultId = widget.tripSearchResult?.id;
-                final plannedTripId = widget.tripSearchResult?.trip?.id;
-                final double? rawPrice = _resolvedPrice;
-
-                if (tripSearchResultId == null) {
-                  showErrorToast(context, translation(context)?.tripDetailsNotAvailable ?? "Trip details are incomplete, cannot book.");
-                  return;
-                }
-                if (rawPrice == null) {
-                  showErrorToast(context, translation(context)?.tripPriceNotAvailable ?? "Trip price is not available.");
-                  return;
-                }
-
-                if (promoCodeTextEditingController.text.isNotEmpty) {
-                  vm.applyPromoCodeEndpoint(
-                    promoCodeTextEditingController.text,
-                    tripSearchResultID: tripSearchResultId,
-                    plannedTripID: plannedTripId,
-                    price: rawPrice,
-                    context: context,
-                  );
-                }
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.gold,
-          foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12.r),
-                ),
-                elevation: 0,
-              ),
-              child: vm.applyPromoCodeLoadingState.inLoading()
-                  ? SizedBox(
-                      width: 16.r,
-                      height: 16.r,
-                      child: const CircularProgressIndicator(
-                        strokeWidth: 2,
-                        valueColor: AlwaysStoppedAnimation<Color>(AppTheme.primary),
-                      ),
-                    )
-                  : Text(
-                      translation(context)?.apply ?? "Apply",
-                      style: TextStyle(
-                        fontSize: 12.sp,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                    ),
-            ),
-          ),
-        ],
-      ),
+    return PromoCodeCard(
+      key: _promoCardKey,
+      applied: _promo,
+      check: _checkPromoCode,
+      enabled: !vm.payForTripLoadingState.inLoading() && !_isSubmittingSubscriptionPayment,
+      onChanged: (promo) => setState(() {
+        _promo = promo;
+        _paymentSent = false;
+      }),
+      formatAmount: (amount) => Tools.formatPrice(vm, amount, Localizations.localeOf(context).languageCode) ?? '',
     );
+  }
+
+  /// Amount the promo code takes off this checkout.
+  double get _promoDiscount => _useSubscriptionPass ? 0.0 : (_promo?.discount ?? 0.0);
+
+  Future<AppliedPromoCode> _checkPromoCode(String code) {
+    final token = thisAppModel.apiToken;
+    if (token == null || token.isEmpty) {
+      showLoginDialog(context, widget, popCount: 2);
+      throw const PromoCodeError(401, null, 'يرجى تسجيل الدخول أولاً.');
+    }
+    final state = widget.subscriptionState;
+    if (state != null) {
+      return PromoCodeApi(token).check(code, {
+        'kind': 'subscription',
+        'plan_id': int.tryParse(state.selectedPlan.id) ?? state.selectedPlan.id,
+        if (_altSubscriptionTripId != null) 'trip_id': _altSubscriptionTripId
+        else 'planned_trip_id': state.selectedOccurrence?.plannedTripId ?? int.tryParse(state.selectedRoute.plannedTripId ?? ''),
+        'pickup_stop_id': int.tryParse(state.startStopId ?? ''),
+        'dropoff_stop_id': int.tryParse(state.endStopId ?? ''),
+        'starts_at': "${state.startDate.year}-${state.startDate.month.toString().padLeft(2, '0')}-${state.startDate.day.toString().padLeft(2, '0')}",
+      });
+    }
+    return PromoCodeApi(token).check(code, {
+      'kind': 'trip',
+      'trip_search_result_id': widget.prepareBookingResponse?.tripSearchResultId ?? widget.tripSearchResult?.id,
+      'planned_trip_id': widget.prepareBookingResponse?.plannedTripId ?? widget.tripSearchResult?.trip?.id,
+      'start_stop_id': matchedPickupStop?.id,
+      'end_stop_id': matchedDropoffStop?.id,
+      'seats_count': _selectedSeatsCount,
+    });
   }
 
   Widget _buildPriceSummaryCard(ThisApplicationViewModel vm) {
@@ -1403,7 +1376,7 @@ class PayForTripScreenState extends State<PayForTripScreen> {
       final double subPrice = quote.subtotalPrice ?? quote.subtotal;
       final double discPct = quote.discountPercent ?? widget.subscriptionState?.selectedPlan.discountPercent ?? 0.0;
       final double discAmt = quote.discountAmount ?? 0.0;
-      final double totPrice = quote.totalPrice ?? quote.price;
+      final double totPrice = ((quote.totalPrice ?? quote.price) - _promoDiscount).clamp(0.0, double.infinity);
       final String discPctStr = (discPct - discPct.roundToDouble()).abs() < 0.005
           ? discPct.round().toString()
           : discPct.toStringAsFixed(2);
@@ -1444,6 +1417,10 @@ class PayForTripScreenState extends State<PayForTripScreen> {
               SizedBox(height: 10.h),
               _buildPriceRow(vm, isRtl ? "قيمة الخصم" : "Discount Amount", -discAmt, isDiscount: true),
             ],
+            if (_promoDiscount > 0) ...[
+              SizedBox(height: 10.h),
+              _buildPriceRow(vm, "${translation(context)?.promoCode ?? 'Promo Code'} (${_promo!.code})", -_promoDiscount, isDiscount: true),
+            ],
             const Divider(color: Color(0xFFDCDFE6), height: 24, thickness: 1),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1474,7 +1451,7 @@ class PayForTripScreenState extends State<PayForTripScreen> {
 
     final double unitFare = fare;
     final double subtotalFare = unitFare * _selectedSeatsCount;
-    final double discount = vm.promoCodeDiscount ?? 0.0;
+    final double discount = _promoDiscount;
     final double total = (subtotalFare - discount).clamp(0.0, double.infinity);
 
     return Container(
@@ -1489,7 +1466,7 @@ class PayForTripScreenState extends State<PayForTripScreen> {
           _buildPriceRow(vm, "${translation(context)?.price ?? 'Price'}${_selectedSeatsCount > 1 ? ' ($_selectedSeatsCount x)' : ''}", subtotalFare),
           if (discount > 0) ...[
             SizedBox(height: 10.h),
-            _buildPriceRow(vm, translation(context)?.discount ?? "Discount", -discount, isDiscount: true),
+            _buildPriceRow(vm, "${translation(context)?.promoCode ?? 'Promo Code'} (${_promo!.code})", -discount, isDiscount: true),
           ],
           const Divider(color: Color(0xFFDCDFE6), height: 24, thickness: 1),
           Row(
@@ -1572,11 +1549,11 @@ class PayForTripScreenState extends State<PayForTripScreen> {
   // Amount the customer will pay, as shown in the price card
   double? _grandTotal(ThisApplicationViewModel vm) {
     if (paymentFlowType == PaymentFlowType.subscriptionPass && widget.subscriptionQuote != null) {
-      return widget.subscriptionQuote!.totalPrice ?? widget.subscriptionQuote!.price;
+      return ((widget.subscriptionQuote!.totalPrice ?? widget.subscriptionQuote!.price) - _promoDiscount).clamp(0.0, double.infinity);
     }
     final double? fare = _resolvedPrice;
     if (fare == null) return null;
-    final double discount = vm.promoCodeDiscount ?? 0.0;
+    final double discount = _promoDiscount;
     return (fare * _selectedSeatsCount - discount).clamp(0.0, double.infinity);
   }
 
@@ -1990,6 +1967,12 @@ class PayForTripScreenState extends State<PayForTripScreen> {
       return;
     }
 
+    // the promo code is checked before anything is paid; a retry of the same payment keeps its code
+    final promoCard = _promoCardKey.currentState;
+    if (!_useSubscriptionPass && promoCard != null && promoCard.hasCode) {
+      if (!await promoCard.readyToPay(recheckApplied: !_paymentSent) || !mounted) return;
+    }
+
     if (paymentFlowType == PaymentFlowType.subscriptionPass) {
       final startStopId = widget.subscriptionState?.startStopId;
       final endStopId = widget.subscriptionState?.endStopId;
@@ -2053,6 +2036,7 @@ class PayForTripScreenState extends State<PayForTripScreen> {
             if (_isSubmittingSubscriptionPayment) return;
             setState(() {
               _isSubmittingSubscriptionPayment = true;
+              _paymentSent = true;
               thisApplicationViewModel.payForTripLoadingState
                   .setLoadingStatus(ScreenState.LOADING, thisApplicationViewModel);
               thisApplicationViewModel.payForTripLoadingState.setError(null);
@@ -2067,9 +2051,11 @@ class PayForTripScreenState extends State<PayForTripScreen> {
                 startDate: formattedDate,
                 paymentMethod: "cash",
                 tripId: _altSubscriptionTripId?.toString(),
+                promoCode: _promo?.code,
                 policyAccepted: _policyAccepted,
               );
               _pendingSubscriptionPass = pass;
+              _pendingPassPromoCode = _promo?.code;
               // the server activates cash passes at once (cash collected later): book the chosen first trip now
               if (pass.isPaidAndActive &&
                   pass.id.isNotEmpty &&
@@ -2121,6 +2107,10 @@ class PayForTripScreenState extends State<PayForTripScreen> {
                   thisApplicationViewModel.payForTripLoadingState
                       .setLoadingStatus(ScreenState.FINISH, thisApplicationViewModel);
                 });
+                if (e is PromoCodeError) {
+                  _promoCardKey.currentState?.refuse(e);
+                  return;
+                }
                 final msg = e is OnlinePaymentsDisabledException
                     ? e.message
                     : e.toString().replaceAll("Exception: ", "");
@@ -2135,7 +2125,7 @@ class PayForTripScreenState extends State<PayForTripScreen> {
       // subscriptions are paid by card (PayTabs payment page); wallet only while testing
       {
         final bool useWallet = kWalletForSubscriptionsTesting && payMethod == PayMethod.WALLET;
-        final price = widget.subscriptionQuote?.totalPrice ?? widget.subscriptionQuote?.price ?? 0.0;
+        final price = (widget.subscriptionQuote?.totalPrice ?? widget.subscriptionQuote?.price ?? 0.0) - _promoDiscount;
         if (price <= 0) {
           showErrorToast(context, translation(context)?.tripPriceNotAvailable ?? "Subscription price is not available.");
           return;
@@ -2158,12 +2148,15 @@ class PayForTripScreenState extends State<PayForTripScreen> {
             if (_isSubmittingSubscriptionPayment) return;
             setState(() {
               _isSubmittingSubscriptionPayment = true;
+              _paymentSent = true;
               thisApplicationViewModel.payForTripLoadingState.setLoadingStatus(ScreenState.LOADING, thisApplicationViewModel);
               thisApplicationViewModel.payForTripLoadingState.setError(null);
             });
             try {
               SubscriptionPass pass;
-              if (_pendingSubscriptionPass != null && _pendingSubscriptionPass!.id.isNotEmpty) {
+              if (_pendingSubscriptionPass != null &&
+                  _pendingSubscriptionPass!.id.isNotEmpty &&
+                  _pendingPassPromoCode == _promo?.code) {
                 pass = _pendingSubscriptionPass!;
               } else {
                 pass = await thisApplicationViewModel.purchaseSubscriptionPassDirect(
@@ -2174,9 +2167,11 @@ class PayForTripScreenState extends State<PayForTripScreen> {
                   startDate: formattedDate,
                   paymentMethod: useWallet ? "Wallet" : "Card",
                   tripId: _altSubscriptionTripId?.toString(),
+                  promoCode: _promo?.code,
                   policyAccepted: _policyAccepted,
                 );
                 _pendingSubscriptionPass = pass;
+                _pendingPassPromoCode = _promo?.code;
               }
               
               if (pass.id.isEmpty) {
@@ -2290,6 +2285,10 @@ class PayForTripScreenState extends State<PayForTripScreen> {
                 return;
               }
               if (!mounted) return;
+              if (e is PromoCodeError) {
+                _promoCardKey.currentState?.refuse(e);
+                return;
+              }
               showErrorToast(context, e.toString().replaceFirst("Exception: ", ""));
             }
           }
@@ -2395,8 +2394,8 @@ class PayForTripScreenState extends State<PayForTripScreen> {
       thisApplicationViewModel.payForTripLoadingState.error = null;
     });
 
-    double price = rawPrice - (thisApplicationViewModel.promoCodeDiscount ?? 0.0);
-    String? promoCode = promoCodeTextEditingController.text;
+    double price = rawPrice - _promoDiscount;
+    String? promoCode = _promo?.code;
 
     // Direct booking parameters
     final isDirectOrSegment = widget.isDirectBooking || _isFromToSelectorNeeded;
@@ -2481,6 +2480,7 @@ class PayForTripScreenState extends State<PayForTripScreen> {
           translation(context)?.confirmBooking ?? "Confirm Booking",
         ).then((value) {
           if (value == true) {
+            _paymentSent = true;
             thisApplicationViewModel.payForTripEndpoint(
               myBuildContext,
               tripSearchResultID: tripSearchResultId,
@@ -2519,6 +2519,7 @@ class PayForTripScreenState extends State<PayForTripScreen> {
         translation(context)?.confirmBooking ?? "Confirm Booking",
       ).then((value) {
         if (value == true) {
+          _paymentSent = true;
           thisApplicationViewModel.payForTripEndpoint(
             myBuildContext,
             tripSearchResultID: tripSearchResultId,

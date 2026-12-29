@@ -2,10 +2,13 @@ import 'dart:async';
 
 import 'package:beepgo_customer/utils/tools.dart';
 import 'package:beepgo_customer/connection/all_apis.dart';
+import 'package:beepgo_customer/connection/promo_code_api.dart';
 import 'package:beepgo_customer/connection/waitlist_api.dart';
 import 'package:beepgo_customer/gui/screens/regular_subscription_pass_screen.dart';
 import 'package:beepgo_customer/gui/widgets/beepgo_flow_scaffold.dart';
 import 'package:beepgo_customer/gui/widgets/in_app_banner.dart';
+import 'package:beepgo_customer/gui/widgets/promo_code_card.dart';
+import 'package:beepgo_customer/model/promo_code.dart';
 import 'package:beepgo_customer/model/subscription_pass.dart';
 import 'package:beepgo_customer/model/waitlist.dart';
 import 'package:beepgo_customer/services/service_locator.dart';
@@ -34,6 +37,10 @@ class _WaitlistCheckoutScreenState extends State<WaitlistCheckoutScreen> {
   bool _payByWallet = true; // wallet preselected (no cash), see CardPaymentFlow.walletForSubscriptionsTesting
   // the cancellation & compensation policy must be accepted before paying
   bool _policyAccepted = false;
+  final GlobalKey<PromoCodeCardState> _promoCardKey = GlobalKey<PromoCodeCardState>();
+  AppliedPromoCode? _promo;
+  // a payment with this code already went out (its answer may have been lost)
+  bool _paymentSent = false;
   Timer? _ticker;
   Duration _left = Duration.zero;
 
@@ -67,16 +74,37 @@ class _WaitlistCheckoutScreenState extends State<WaitlistCheckoutScreen> {
 
   Future<void> _prepare() async {
     try {
-      final result = await widget.api.checkout(req.id);
-      if (!mounted) return;
+      final promoCode = _promo?.code;
+      final result = await widget.api.checkout(req.id, promoCode: promoCode);
+      // the code was changed meanwhile: a newer request sets the price
+      if (!mounted || promoCode != _promo?.code) return;
       setState(() {
         _pass = result['pass'] is Map ? Map<String, dynamic>.from(result['pass']) : null;
         _error = _pass == null ? 'تعذر تجهيز الاشتراك.' : null;
       });
     } catch (e) {
       if (!mounted) return;
+      if (_promoRefused(e)) return;
       setState(() => _error = Tools.friendlyError(e));
     }
+  }
+
+  /// The pass is priced again on the server with or without the code.
+  void _setPromo(AppliedPromoCode? promo) {
+    if (promo?.code == _promo?.code) return;
+    setState(() {
+      _promo = promo;
+      _paymentSent = false;
+      _pass = null;
+      _error = null;
+    });
+    _prepare();
+  }
+
+  bool _promoRefused(Object e) {
+    if (e is! WaitlistApiError || !PromoCodeError.isPromoReason(e.code)) return false;
+    _promoCardKey.currentState?.refuse(PromoCodeError(e.status, e.code, e.message));
+    return true;
   }
 
   double get _total => double.tryParse(_pass?['total_price']?.toString() ?? '') ?? 0;
@@ -84,8 +112,14 @@ class _WaitlistCheckoutScreenState extends State<WaitlistCheckoutScreen> {
   Future<void> _pay() async {
     final passId = _pass?['id']?.toString();
     if (passId == null || _paying) return;
+    // the promo code is checked before anything is paid; a retry of the same payment keeps its code
+    final promoCard = _promoCardKey.currentState;
+    if (promoCard != null && promoCard.hasCode) {
+      if (!await promoCard.readyToPay(recheckApplied: !_paymentSent) || !mounted || _paying) return;
+    }
     final vm = serviceLocator<ThisApplicationViewModel>();
     setState(() => _paying = true);
+    _paymentSent = true;
     try {
       // subscriptions are paid by card (PayTabs payment page); wallet only while testing
       final outcome = (CardPaymentFlow.walletForSubscriptionsTesting && _payByWallet)
@@ -116,6 +150,7 @@ class _WaitlistCheckoutScreenState extends State<WaitlistCheckoutScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _paying = false);
+      if (_promoRefused(e)) return;
       InAppBanner.show(title: e.toString(), type: InAppBannerType.error);
     }
   }
@@ -248,6 +283,17 @@ class _WaitlistCheckoutScreenState extends State<WaitlistCheckoutScreen> {
           ),
         ],
         SizedBox(height: 16.h),
+        const FlowSectionTitle('كود الخصم'),
+        PromoCodeCard(
+          key: _promoCardKey,
+          applied: _promo,
+          enabled: !_paying && (_pass != null || _error != null),
+          check: (code) => PromoCodeApi(widget.api.token, client: widget.api.client)
+              .check(code, {'kind': 'subscription', 'waitlist_request_id': req.id}),
+          onChanged: _setPromo,
+          formatAmount: (amount) => '${amount.toStringAsFixed(2)} ج.م',
+        ),
+        SizedBox(height: 16.h),
         const FlowSectionTitle('تفاصيل السعر'),
         Container(
           padding: EdgeInsets.all(16.r),
@@ -261,6 +307,10 @@ class _WaitlistCheckoutScreenState extends State<WaitlistCheckoutScreen> {
               _priceRow('السعر قبل الخصم', _pass?['subtotal_price']),
               SizedBox(height: 10.h),
               _priceRow('الخصم', _pass?['discount_amount'], discount: true),
+              if ((double.tryParse(_pass?['promo_discount']?.toString() ?? '') ?? 0) > 0) ...[
+                SizedBox(height: 10.h),
+                _priceRow('كود الخصم (${_pass?['promo_code'] ?? ''})', _pass?['promo_discount'], discount: true),
+              ],
               const Divider(color: Color(0xFFDCDFE6), height: 24, thickness: 1),
               Row(
                 children: [
