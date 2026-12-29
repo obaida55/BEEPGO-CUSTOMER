@@ -1,4 +1,7 @@
 import 'dart:io';
+import 'package:beepgo_customer/gui/screens/update_required_screen.dart';
+import 'package:beepgo_customer/utils/app_update.dart';
+import 'package:beepgo_customer/utils/crash_reporter.dart';
 import 'package:beepgo_customer/utils/push_preference.dart';
 import 'dart:math' as math;
 
@@ -141,6 +144,7 @@ Future<void> main() async {
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
+  await setupCrashReports();
 
   // Initialize Local Notifications safely
   try {
@@ -284,6 +288,7 @@ class MyAppState extends State<MyApp> {
   Future<Widget> loadFromFuture() async {
     bool doNotShowLanding = false;
     bool languageChosen = true;
+    final updateUrl = requiredUpdateUrl();
     try {
       await Future.delayed(const Duration(milliseconds: 800));
       doNotShowLanding = await Tools.getDonotShow();
@@ -295,6 +300,8 @@ class MyAppState extends State<MyApp> {
         print("Splash screen initialization error: $e");
       }
     }
+    final downloadUrl = await updateUrl;
+    if (downloadUrl != null) return UpdateRequiredScreen(downloadUrl: downloadUrl, isArabic: _isArabicSplash);
     // MainApp runs its own MaterialApp inside this outer one. Without this the
     // outer route reports "nothing to pop" to Android (predictive back) and Back
     // closes the app from any screen. Forward Back to the inner navigator so its
@@ -672,7 +679,10 @@ class MyHomePageState extends State<MyHomePage> {
         thisAppModel.refreshReservationDetailsQuietly(trackedId);
       }
       final type = message.data["type"]?.toString();
-      const tripUpdates = ["trip_cancelled", "trip_rescheduled", "bus_nearby", "bus_arrived", "passenger_boarded"];
+      const tripUpdates = [
+        "trip_cancelled", "trip_rescheduled", "trip_paused", "trip_resumed", "trip_reminder", "trip_started",
+        "bus_nearby", "bus_arrived", "passenger_boarded",
+      ];
       if (tripUpdates.contains(type)) {
         thisAppModel.getReservationsEndpoint();
       }
@@ -765,8 +775,8 @@ class MyHomePageState extends State<MyHomePage> {
           return;
         }
 
-        // "the driver is near / arrived" opens the tracking of the booking at that stop
-        if (type == "bus_nearby" || type == "bus_arrived") {
+        // "started / the driver is near / arrived" opens the tracking of that booking
+        if (type == "trip_started" || type == "bus_nearby" || type == "bus_arrived") {
           final reservationId = int.tryParse(message.data["reservation_id"]?.toString() ?? "");
           if (reservationId != null) {
             thisAppModel.getReservationsEndpoint();
@@ -778,7 +788,8 @@ class MyHomePageState extends State<MyHomePage> {
           }
         }
 
-        if (type == "trip_cancelled" || type == "trip_rescheduled") {
+        if (type == "trip_cancelled" || type == "trip_rescheduled" || type == "trip_paused" ||
+            type == "trip_resumed" || type == "trip_reminder") {
           thisAppModel.getReservationsEndpoint();
         }
 

@@ -367,6 +367,10 @@ class _RegularSubscriptionSuccessScreenState extends State<RegularSubscriptionSu
     }
 
     final bool isActive = rawStatus == 'active' || rawStatus.isEmpty;
+    // an active cash subscription is paid later: never call it paid before that
+    final bool cashDue = isActive &&
+        rawPaymentMethod.toLowerCase() == 'cash' &&
+        (pass.paymentStatus ?? '').toLowerCase() != 'paid';
     final String qrData = pass.passCode.trim().isNotEmpty ? pass.passCode.trim() : pass.id.toString();
     final String ridesText = totalRides != null && totalRides > 0
         ? (ridesRemaining != null
@@ -413,21 +417,29 @@ class _RegularSubscriptionSuccessScreenState extends State<RegularSubscriptionSu
                           Container(
                             padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 5.h),
                             decoration: BoxDecoration(
-                              color: isActive ? const Color(0xFFDCFCE7) : statusBgColor,
+                              color: cashDue
+                                  ? const Color(0xFFFEF3C7)
+                                  : (isActive ? const Color(0xFFDCFCE7) : statusBgColor),
                               borderRadius: BorderRadius.circular(20.r),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(Icons.check_rounded, size: 13.sp,
-                                    color: isActive ? const Color(0xFF16A34A) : statusTextColor),
+                                Icon(cashDue ? Icons.payments_outlined : Icons.check_rounded, size: 13.sp,
+                                    color: cashDue
+                                        ? const Color(0xFFB45309)
+                                        : (isActive ? const Color(0xFF16A34A) : statusTextColor)),
                                 SizedBox(width: 4.w),
                                 Text(
-                                  isActive ? (isRtl ? 'مدفوع' : 'Paid') : (statusLabel ?? ''),
+                                  cashDue
+                                      ? (isRtl ? 'الدفع نقدًا لاحقًا' : 'Pay cash later')
+                                      : (isActive ? (isRtl ? 'مدفوع' : 'Paid') : (statusLabel ?? '')),
                                   style: TextStyle(
                                     fontSize: 11.sp,
                                     fontWeight: FontWeight.w700,
-                                    color: isActive ? const Color(0xFF16A34A) : statusTextColor,
+                                    color: cashDue
+                                        ? const Color(0xFFB45309)
+                                        : (isActive ? const Color(0xFF16A34A) : statusTextColor),
                                   ),
                                 ),
                               ],

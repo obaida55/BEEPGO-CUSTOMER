@@ -9,6 +9,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:beepgo_customer/model/reservation.dart';
 import 'package:beepgo_customer/utils/app_theme.dart';
 import 'package:beepgo_customer/utils/tools.dart';
+import 'package:beepgo_customer/utils/walking_directions.dart';
 import 'package:beepgo_customer/services/service_locator.dart';
 import 'package:beepgo_customer/view_models/this_application_view_model.dart';
 import 'package:barcode_widget/barcode_widget.dart';
@@ -723,6 +724,33 @@ class ReservationDetailsState extends State<ReservationDetails> {
                 ),
               ),
               SizedBox(height: 10.h),
+
+              // Before boarding: the way to the pickup stop in Google Maps
+              if (rideStatus == 0 && !_tripIsOver(res) && walkingDirectionsUri(res.firstStop) != null) ...[
+                SizedBox(
+                  height: 48.h,
+                  child: OutlinedButton.icon(
+                    onPressed: () => openWalkingDirections(res.firstStop, isArabic: isArabic),
+                    icon: Icon(Icons.directions_walk_rounded, color: AppTheme.primary, size: 18.sp),
+                    label: Text(
+                      isArabic ? "الطريق إلى محطتي" : "Walk to my stop",
+                      style: TextStyle(
+                        color: AppTheme.primary,
+                        fontSize: 14.sp,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      side: const BorderSide(color: Color(0xFFE2E8F0), width: 1.2),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12.r),
+                      ),
+                    ),
+                  ),
+                ),
+                SizedBox(height: 10.h),
+              ],
 
               // Track Bus (if eligible)
               if (canTrack) ...[

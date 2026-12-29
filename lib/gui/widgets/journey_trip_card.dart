@@ -4,6 +4,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:intl/intl.dart' as intl;
 import 'package:provider/provider.dart';
 import 'package:beepgo_customer/gui/screens/reservation_dialog.dart';
+import 'package:beepgo_customer/gui/screens/shuttle_discovery_screen.dart';
 import 'package:beepgo_customer/gui/screens/track_bus_screen.dart';
 import 'package:beepgo_customer/gui/widgets/round_trip_badge.dart';
 import 'package:beepgo_customer/model/refund_request.dart';
@@ -50,6 +51,23 @@ class JourneyTripCard extends StatelessWidget {
       _isStarted &&
       ((reservation.rideStatus ?? 0) == 0 || (reservation.rideStatus ?? 0) == 1) &&
       reservation.trip?.channel != null;
+
+  // subscription rides are booked from the subscription itself
+  bool get _canBookAgain =>
+      _isEnded && !reservation.isSubscription && reservation.paymentMethod != 2 && reservation.trip?.routeId != null;
+
+  void _bookAgain(BuildContext context) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ShuttleDiscoveryScreen(
+          openRouteId: reservation.trip!.routeId,
+          openStartStopId: reservation.firstStop?.id ?? reservation.startStopId,
+          openEndStopId: reservation.lastStop?.id ?? reservation.endStopID,
+        ),
+      ),
+    );
+  }
 
   RefundRequest? _findRefund(ThisApplicationViewModel model) {
     final bId = reservation.id;
@@ -334,6 +352,27 @@ class JourneyTripCard extends StatelessWidget {
                     );
                   },
                 ),
+
+                // ── Book again: past trips, with the same route and stops ──
+                if (_canBookAgain) ...[
+                  SizedBox(height: 12.h),
+                  SizedBox(
+                    height: 44.h,
+                    child: OutlinedButton.icon(
+                      onPressed: () => _bookAgain(context),
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        side: const BorderSide(color: Color(0xFFCBD5E1)),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12.r)),
+                      ),
+                      icon: Icon(Icons.replay_rounded, color: _navy, size: 18.sp),
+                      label: Text(
+                        isArabic ? 'احجز مرة أخرى' : 'Book again',
+                        style: TextStyle(fontSize: 13.5.sp, fontWeight: FontWeight.w800, color: _navy),
+                      ),
+                    ),
+                  ),
+                ],
 
                 // ── Primary Action ─────────────────────────────────────────
                 if (!_isEnded) ...[

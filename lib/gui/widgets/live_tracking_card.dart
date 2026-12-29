@@ -3,6 +3,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:beepgo_customer/model/reservation.dart';
 import 'package:beepgo_customer/model/trip_details.dart';
 import 'package:beepgo_customer/utils/tools.dart';
+import 'package:beepgo_customer/utils/walking_directions.dart';
 import 'package:beepgo_customer/gui/widgets/trip_driver_card.dart';
 
 /// Journey stages of the customer's own segment (pickup -> drop-off).
@@ -44,6 +45,10 @@ class LiveTrackingCard extends StatelessWidget {
   static const Color successGreen = Color(0xFF16A34A);
   static const Color slate = Color(0xFF64748B);
   static const Color border = Color(0xFFE2E8F0);
+
+  // map pins: the customer's stop is blue, the destination is gold (same as the icons in the card)
+  static const double myStopHue = 217;
+  static const double destinationHue = 38;
 
   @override
   Widget build(BuildContext context) {
@@ -195,27 +200,6 @@ class LiveTrackingCard extends StatelessWidget {
         statusColor = slate;
     }
 
-    // ─── Next stop row ───────────────────────────────────────────────────────
-    String nextStopLabel = isArabic ? 'المحطة القادمة' : 'Next Stop';
-    String nextStopName;
-    if (stage == TrackingStage.arrived) {
-      nextStopLabel = isArabic ? 'محطة الوصول' : 'Drop-off Stop';
-      nextStopName = dropoffName;
-    } else if (stage == TrackingStage.toDropoff) {
-      nextStopName = dropoffName;
-      if (pickupIdx != -1 && dropoffIdx > pickupIdx) {
-        for (var i = pickupIdx + 1; i <= dropoffIdx; i++) {
-          final d = details[i];
-          if (!d.hasArrived && !d.isSkipped) {
-            nextStopName = d.stop?.name ?? dropoffName;
-            break;
-          }
-        }
-      }
-    } else {
-      nextStopName = pickupName;
-    }
-
     final content = ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: EdgeInsets.fromLTRB(16.w, 16.h, 16.w, 24.h + MediaQuery.of(context).padding.bottom),
@@ -229,12 +213,19 @@ class LiveTrackingCard extends StatelessWidget {
         _buildInfoCardsRow(
           timeLabel: timeLabel,
           timeValue: timeValue,
-          statusLabel: isArabic ? 'حالة الرحلة' : 'Trip Status',
+          statusLabel: isArabic ? 'السائق' : 'Driver',
           statusText: statusText,
           statusColor: statusColor,
-          nextStopLabel: nextStopLabel,
-          nextStopName: nextStopName,
+          myStopLabel: isArabic ? 'محطتك' : 'Your stop',
+          myStopName: pickupName,
+          destinationLabel: isArabic ? 'وجهتك' : 'Your destination',
+          destinationName: dropoffName,
         ),
+        // before boarding: the way to the customer's own stop
+        if (stage <= TrackingStage.toPickup && !isBoarded && walkingDirectionsUri(reservation.firstStop) != null) ...[
+          SizedBox(height: 12.h),
+          _buildWalkButton(isArabic),
+        ],
         SizedBox(height: 12.h),
         // started trip with driver data: shared driver & vehicle card (with call button)
         if (isTripStarted && TripDriverInfo.of(reservation, isArabic: isArabic) != null)
@@ -248,18 +239,6 @@ class LiveTrackingCard extends StatelessWidget {
           vehicleType: vehicleType,
         ),
         SizedBox(height: 12.h),
-        // on the way to the destination: the stops left up to the customer's drop-off
-        if (stage == TrackingStage.toDropoff && pickupIdx != -1 && dropoffIdx > pickupIdx) ...[
-          _buildRemainingStops(
-            isArabic: isArabic,
-            lang: lang,
-            details: details,
-            pickupIdx: pickupIdx,
-            dropoffIdx: dropoffIdx,
-            onViewFullRoute: onViewFullRoute,
-          ),
-          SizedBox(height: 12.h),
-        ],
         _buildProgressSection(isArabic: isArabic, stage: stage),
       ],
     );
@@ -279,6 +258,25 @@ class LiveTrackingCard extends StatelessWidget {
   }
 
   // ─── Sub-widgets ──────────────────────────────────────────────────────────
+
+  Widget _buildWalkButton(bool isArabic) {
+    return SizedBox(
+      height: 44.h,
+      child: OutlinedButton.icon(
+        onPressed: () => openWalkingDirections(reservation.firstStop, isArabic: isArabic),
+        style: OutlinedButton.styleFrom(
+          backgroundColor: Colors.white,
+          side: const BorderSide(color: border),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12.r)),
+        ),
+        icon: Icon(Icons.directions_walk_rounded, size: 18.sp, color: brandNavy),
+        label: Text(
+          isArabic ? 'الطريق إلى محطتي' : 'Walk to my stop',
+          style: TextStyle(color: brandNavy, fontSize: 13.5.sp, fontWeight: FontWeight.w800),
+        ),
+      ),
+    );
+  }
 
   static String _clock(DateTime t) =>
       '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
@@ -467,8 +465,10 @@ class LiveTrackingCard extends StatelessWidget {
     required String statusLabel,
     required String statusText,
     required Color statusColor,
-    required String nextStopLabel,
-    required String nextStopName,
+    required String myStopLabel,
+    required String myStopName,
+    required String destinationLabel,
+    required String destinationName,
   }) {
     return Container(
       padding: EdgeInsets.symmetric(horizontal: 14.w),
@@ -497,8 +497,18 @@ class LiveTrackingCard extends StatelessWidget {
           const Divider(height: 1, color: Color(0xFFF1F5F9)),
           _buildInfoListRow(
             icon: Icons.place_rounded,
-            label: nextStopLabel,
-            value: nextStopName,
+            iconColor: const Color(0xFF3B82F6),
+            label: myStopLabel,
+            value: myStopName,
+            valueColor: brandDarkNavy,
+            valueSize: 13.5.sp,
+          ),
+          const Divider(height: 1, color: Color(0xFFF1F5F9)),
+          _buildInfoListRow(
+            icon: Icons.flag_rounded,
+            iconColor: brandGold,
+            label: destinationLabel,
+            value: destinationName,
             valueColor: brandDarkNavy,
             valueSize: 13.5.sp,
           ),
@@ -509,6 +519,7 @@ class LiveTrackingCard extends StatelessWidget {
 
   Widget _buildInfoListRow({
     required IconData icon,
+    Color iconColor = brandNavy,
     required String label,
     required String value,
     required Color valueColor,
@@ -518,7 +529,7 @@ class LiveTrackingCard extends StatelessWidget {
       padding: EdgeInsets.symmetric(vertical: 12.h),
       child: Row(
         children: [
-          Icon(icon, size: 19.sp, color: brandNavy),
+          Icon(icon, size: 19.sp, color: iconColor),
           SizedBox(width: 8.w),
           Text(
             label,
@@ -532,7 +543,7 @@ class LiveTrackingCard extends StatelessWidget {
           Expanded(
             child: Text(
               value,
-              maxLines: 1,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.end,
               style: TextStyle(
@@ -710,195 +721,6 @@ class LiveTrackingCard extends StatelessWidget {
                 ],
               ),
             ),
-        ],
-      ),
-    );
-  }
-
-  /// Stops from the customer's pickup to their drop-off: passed ones are ticked, the next
-  /// one is highlighted, the drop-off is marked as theirs.
-  Widget _buildRemainingStops({
-    required bool isArabic,
-    required String lang,
-    required List<TripDetails> details,
-    required int pickupIdx,
-    required int dropoffIdx,
-    VoidCallback? onViewFullRoute,
-  }) {
-    final rows = details.sublist(pickupIdx, dropoffIdx + 1);
-    int nextIdx = rows.indexWhere((d) => !d.hasArrived && !d.isSkipped && !d.hasDeparted);
-    if (nextIdx == 0 && rows.length > 1) nextIdx = 1; // on board: the pickup is behind
-    final left = nextIdx == -1 ? 0 : rows.length - nextIdx;
-
-    String timeOf(TripDetails d) {
-      final raw = d.arrivedAt ?? d.plannedTimeStamp;
-      if (raw == null || raw.trim().isEmpty) return '';
-      return Tools.formatTimeLocalized(raw, lang);
-    }
-
-    return Container(
-      padding: EdgeInsets.all(14.r),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16.r),
-        border: Border.all(color: border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.alt_route_rounded, color: brandNavy, size: 18.sp),
-              SizedBox(width: 6.w),
-              Expanded(
-                child: Text(
-                  isArabic ? 'المحطات حتى وجهتك' : 'Stops to your destination',
-                  style: TextStyle(fontSize: 13.sp, fontWeight: FontWeight.w800, color: brandDarkNavy),
-                ),
-              ),
-              if (left > 0)
-                Container(
-                  padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 2.h),
-                  decoration: BoxDecoration(
-                    color: brandNavy,
-                    borderRadius: BorderRadius.circular(20.r),
-                  ),
-                  child: Text(
-                    isArabic
-                        ? (left == 1 ? 'محطة واحدة متبقية' : '$left محطات متبقية')
-                        : (left == 1 ? '1 stop left' : '$left stops left'),
-                    style: TextStyle(fontSize: 10.5.sp, fontWeight: FontWeight.w800, color: Colors.white),
-                  ),
-                ),
-            ],
-          ),
-          SizedBox(height: 12.h),
-          for (int i = 0; i < rows.length; i++)
-            _remainingStopRow(
-              name: rows[i].stop?.name ?? (isArabic ? 'محطة' : 'Stop'),
-              time: timeOf(rows[i]),
-              passed: i < (nextIdx == -1 ? rows.length : nextIdx),
-              isNext: i == nextIdx,
-              isPickup: i == 0,
-              isDropoff: i == rows.length - 1,
-              skipped: rows[i].isSkipped,
-              isLast: i == rows.length - 1,
-              isArabic: isArabic,
-            ),
-          if (onViewFullRoute != null) ...[
-            SizedBox(height: 4.h),
-            Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: TextButton.icon(
-                onPressed: onViewFullRoute,
-                icon: Icon(Icons.map_outlined, size: 16.sp, color: brandNavy),
-                label: Text(
-                  isArabic ? 'عرض المسار كامل' : 'View full route',
-                  style: TextStyle(fontSize: 12.sp, fontWeight: FontWeight.w800, color: brandNavy),
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _remainingStopRow({
-    required String name,
-    required String time,
-    required bool passed,
-    required bool isNext,
-    required bool isPickup,
-    required bool isDropoff,
-    required bool skipped,
-    required bool isLast,
-    required bool isArabic,
-  }) {
-    final Color dotColor = isDropoff
-        ? brandGold
-        : (isNext ? brandNavy : (passed ? successGreen : const Color(0xFFCBD5E1)));
-    final String? tag = isDropoff
-        ? (isArabic ? 'محطة نزولك' : 'Your drop-off')
-        : (isPickup ? (isArabic ? 'ركبت من هنا' : 'You boarded here') : (isNext ? (isArabic ? 'التالية' : 'Next') : null));
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SizedBox(
-            width: 22.w,
-            child: Column(
-              children: [
-                Container(
-                  width: 14.r,
-                  height: 14.r,
-                  decoration: BoxDecoration(
-                    color: passed && !isDropoff ? successGreen : Colors.white,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: dotColor, width: isNext || isDropoff ? 4 : 2),
-                  ),
-                  child: passed && !isDropoff
-                      ? Icon(Icons.check_rounded, size: 9.r, color: Colors.white)
-                      : null,
-                ),
-                if (!isLast)
-                  Expanded(
-                    child: Container(
-                      width: 2,
-                      margin: EdgeInsets.symmetric(vertical: 2.h),
-                      color: passed ? successGreen.withOpacity(0.5) : const Color(0xFFE2E8F0),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          SizedBox(width: 8.w),
-          Expanded(
-            child: Padding(
-              padding: EdgeInsets.only(bottom: isLast ? 0 : 12.h),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          name,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13.sp,
-                            fontWeight: isNext || isDropoff ? FontWeight.w800 : FontWeight.w600,
-                            color: passed && !isDropoff ? slate : brandDarkNavy,
-                            decoration: skipped ? TextDecoration.lineThrough : null,
-                          ),
-                        ),
-                        if (tag != null)
-                          Text(
-                            tag,
-                            style: TextStyle(
-                              fontSize: 10.5.sp,
-                              fontWeight: FontWeight.w700,
-                              color: isDropoff ? const Color(0xFFD97706) : (isNext ? brandNavy : slate),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  if (time.isNotEmpty)
-                    Text(
-                      time,
-                      style: TextStyle(
-                        fontSize: 12.sp,
-                        fontWeight: FontWeight.w700,
-                        color: passed && !isDropoff ? slate : brandDarkNavy,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
         ],
       ),
     );

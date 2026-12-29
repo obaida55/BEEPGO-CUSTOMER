@@ -412,6 +412,10 @@ class ThisApplicationViewModel extends ChangeNotifier {
 
   Future<String?> signOut() async { // Signs out the user
     signOutLoadingState?.setLoadingStatus(ScreenState.LOADING, this);
+    final serverToken = apiToken;
+    if (serverToken != null && serverToken.isNotEmpty) {
+      await _apiService.signOutOnServer(serverToken, firebaseToken);
+    }
     try {
       await auth.signOut();
     } catch (e) {

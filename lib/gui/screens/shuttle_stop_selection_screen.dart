@@ -151,18 +151,27 @@ class _ShuttleStopSelectionScreenState extends State<ShuttleStopSelectionScreen>
 
   void _applyBookedStops() {
     final allowance = widget.seatAllowance;
-    if (allowance == null || allowance.startStopId == null || allowance.endStopId == null) return;
+    if (allowance == null || allowance.startStopId == null || allowance.endStopId == null) {
+      // book again: the stops of the past trip, still free to change
+      _selectStops(widget.tripData['preferred_start_stop_id'] as int?, widget.tripData['preferred_end_stop_id'] as int?);
+      return;
+    }
+    if (_selectStops(allowance.startStopId, allowance.endStopId)) _stopsLocked = true;
+  }
+
+  bool _selectStops(int? startStopId, int? endStopId) {
+    if (startStopId == null || endStopId == null) return false;
     int indexOf(int? stopId) =>
         _allStops.indexWhere((s) => int.tryParse(s['id']?.toString() ?? '') == stopId);
-    final start = indexOf(allowance.startStopId);
-    final end = indexOf(allowance.endStopId);
-    if (start < 0 || end <= start) return;
+    final start = indexOf(startStopId);
+    final end = indexOf(endStopId);
+    if (start < 0 || end <= start) return false;
     _selectedStartStop = _allStops[start];
     _selectedEndStop = _allStops[end];
-    _stopsLocked = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _fetchFareQuote();
     });
+    return true;
   }
 
   /// True when the stops can't be changed, after telling the customer why.

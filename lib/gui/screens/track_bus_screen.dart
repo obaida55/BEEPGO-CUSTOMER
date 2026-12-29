@@ -12,7 +12,6 @@ import 'package:flutter/material.dart';
 import 'package:beepgo_customer/gui/widgets/in_app_banner.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -27,7 +26,6 @@ import '../languages/language_constants.dart';
 import '../widgets/live_tracking_card.dart';
 import 'dart:ui' as ui;
 import 'package:intl/intl.dart' show DateFormat;
-import '../../connection/utils.dart';
 
 class TrackBusScreen extends StatefulWidget {
   final int? reservationId;
@@ -44,7 +42,7 @@ class TrackBusScreenState extends State<TrackBusScreen> {
   ThisApplicationViewModel thisApplicationViewModel = serviceLocator<ThisApplicationViewModel>();
 
   List<Marker> markers = [];
-  Marker? busMarker, userMarker;
+  Marker? busMarker;
   String? _subscribedChannel;
   String? _requestedToken;
   Timer? _fallbackTimer;
@@ -81,7 +79,6 @@ class TrackBusScreenState extends State<TrackBusScreen> {
   }
 
   bool isMapAdjusted = false;
-  bool _hasLocationPermission = false;
 
   // Track bounds adjustment
   int? _currentReservationId;
@@ -359,7 +356,6 @@ class TrackBusScreenState extends State<TrackBusScreen> {
       thisApplicationViewModel.reservationDetailsLoadingState = LoadingState();
     }
     thisApplicationViewModel.trackedReservationId = reservationId;
-    _checkLocationPermission();
     busMarker = const Marker(
       markerId: MarkerId('bus'),
       infoWindow: InfoWindow(
@@ -385,16 +381,6 @@ class TrackBusScreenState extends State<TrackBusScreen> {
     });
   }
 
-  Future<void> _checkLocationPermission() async {
-    try {
-      final status = await checkLocationService(context);
-      if (status == LocationServicesStatus.enabled) {
-        setState(() {
-          _hasLocationPermission = true;
-        });
-      }
-    } catch (_) {}
-  }
   Widget displayRouteMap(ThisApplicationViewModel thisAppModel) {
     final reservationId = widget.reservationId;
     if (reservationId == null || reservationId == 0) {
@@ -492,8 +478,6 @@ class TrackBusScreenState extends State<TrackBusScreen> {
       }
 
       // Rest of normal mapping UI rendering:
-      Position? reservationGPSLocation = thisAppModel.reservationGPSLocation;
-
       if (kDebugMode) {
         final trip = reservation.trip;
         final driver = trip?.driver;
@@ -545,11 +529,6 @@ class TrackBusScreenState extends State<TrackBusScreen> {
       if (isLiveLocationAvailable) {
         updateBusMarkerPosition(busLat, busLng);
       }
-
-      userMarker = createMarker(0, reservationGPSLocation?.latitude,
-          reservationGPSLocation?.longitude,
-          BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueBlue),
-          "You", "Your current location");
 
       Set<Polyline> polyLines = {};
       List<RouteDirection>? routeDirections = reservation.routeDetails
@@ -606,61 +585,43 @@ class TrackBusScreenState extends State<TrackBusScreen> {
         }
       }
 
-      final int startIdx = (pickupIndex != -1 && dropoffIndex != -1 && pickupIndex <= dropoffIndex) ? pickupIndex : 0;
-      final int endIdx = (pickupIndex != -1 && dropoffIndex != -1 && pickupIndex <= dropoffIndex) ? dropoffIndex : stops.length - 1;
-
-      final int dirStart = (pickupIndex != -1 && dropoffIndex != -1 && pickupIndex <= dropoffIndex) ? pickupIndex : 0;
-      final int dirEnd = (pickupIndex != -1 && dropoffIndex != -1 && pickupIndex <= dropoffIndex) ? dropoffIndex - 1 : routeDirections.length - 1;
-
-      for (var i = dirStart; i <= dirEnd && i < routeDirections.length; i++) {
-        Color color = AppTheme.primary;
-        Polyline polyline = Polyline(
-          polylineId: PolylineId('route_seg_$i'),
-          color: color,
-          width: 5.w.toInt(),
-          points: routeDirections[i].pathPoints,
-        );
-        polyLines.add(polyline);
-      }
-
-      // Rebuild markers list safely: include only stops within [startIdx, endIdx]
-      markers.clear();
-      if (isLiveLocationAvailable && busMarker != null) {
-        markers.add(busMarker!);
-      }
-      if (userMarker != null) {
-        markers.add(userMarker!);
-      }
-      for (var i = startIdx; i <= endIdx && i < stops.length; i++) {
-        final stop = stops[i];
-        final stopLat = parseLatLng(stop.lat);
-        final stopLng = parseLatLng(stop.lng);
-
-        if (!isValidLatLng(stopLat, stopLng)) {
-          continue;
-        }
-
-        final isPickup = (i == startIdx);
-        final isDropoff = (i == endIdx);
-
-        final marker = createMarker(
-          stop.id,
-          stopLat,
-          stopLng,
-          BitmapDescriptor.defaultMarkerWithHue(
-            isPickup
-                ? BitmapDescriptor.hueGreen
-                : isDropoff
-                    ? BitmapDescriptor.hueRed
-                    : BitmapDescriptor.hueOrange,
-          ),
-          stop.name,
-          Tools.formatDisplayAddress(stop.address, context),
-        );
-        if (marker != null) {
-          markers.add(marker);
+      // only the road between the customer's stop and destination is drawn
+      if (pickupIndex != -1 && dropoffIndex != -1 && pickupIndex <= dropoffIndex) {
+        for (var i = pickupIndex; i < dropoffIndex && i < routeDirections.length; i++) {
+          polyLines.add(Polyline(
+            polylineId: PolylineId('route_seg_$i'),
+            color: AppTheme.primary,
+            width: 5.w.toInt(),
+            points: routeDirections[i].pathPoints,
+          ));
         }
       }
+
+      // The map shows three things only: the driver, the customer's stop and the destination
+      final isArabic = Localizations.localeOf(context).languageCode == 'ar';
+      final pickupStop = pickupIndex != -1 ? stops[pickupIndex] : reservation.firstStop;
+      final dropoffStop = dropoffIndex != -1 ? stops[dropoffIndex] : reservation.lastStop;
+      final pickupMarker = createMarker(
+        'my_stop',
+        parseLatLng(pickupStop?.lat),
+        parseLatLng(pickupStop?.lng),
+        BitmapDescriptor.defaultMarkerWithHue(LiveTrackingCard.myStopHue),
+        isArabic ? 'محطتك' : 'Your stop',
+        pickupStop?.name,
+      );
+      final dropoffMarker = createMarker(
+        'my_destination',
+        parseLatLng(dropoffStop?.lat) ?? reservation.endPointLatitude,
+        parseLatLng(dropoffStop?.lng) ?? reservation.endPointLongitude,
+        BitmapDescriptor.defaultMarkerWithHue(LiveTrackingCard.destinationHue),
+        isArabic ? 'وجهتك' : 'Your destination',
+        dropoffStop?.name ?? reservation.destinationAddress,
+      );
+      markers = [
+        if (isLiveLocationAvailable && busMarker != null) busMarker!,
+        if (pickupMarker != null) pickupMarker,
+        if (dropoffMarker != null) dropoffMarker,
+      ];
 
       return LiveTrackingCard(
         reservation: reservation,
@@ -694,7 +655,7 @@ class TrackBusScreenState extends State<TrackBusScreen> {
           rotateGesturesEnabled: true,
           tiltGesturesEnabled: true,
           mapToolbarEnabled: false,
-          myLocationEnabled: _hasLocationPermission,
+          myLocationEnabled: false,
           myLocationButtonEnabled: false,
           cameraTargetBounds: CameraTargetBounds(
             LatLngBounds(
@@ -717,13 +678,13 @@ class TrackBusScreenState extends State<TrackBusScreen> {
     return Container();
   }
 
-  Marker? createMarker(int? id, double? lat, double? lng, BitmapDescriptor? icon,
+  Marker? createMarker(String id, double? lat, double? lng, BitmapDescriptor? icon,
       String? title, String? snippet) {
-    if (id == null || !isValidLatLng(lat, lng)) {
+    if (!isValidLatLng(lat, lng)) {
       return null;
     }
     return Marker(
-      markerId: MarkerId(id.toString()),
+      markerId: MarkerId(id),
       position: LatLng(lat!, lng!),
       icon: icon ??
           BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueRed),

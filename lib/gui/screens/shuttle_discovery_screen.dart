@@ -18,6 +18,7 @@ import 'package:beepgo_customer/gui/screens/shuttle_date_time_selection_screen.d
 import 'package:beepgo_customer/gui/screens/set_location_on_map_screen.dart';
 import 'package:beepgo_customer/model/place.dart';
 import 'package:beepgo_customer/gui/widgets/discovery_route_preview_card.dart';
+import 'package:beepgo_customer/gui/widgets/in_app_banner.dart';
 import 'package:beepgo_customer/utils/app_theme.dart';
 import 'package:beepgo_customer/view_models/this_application_view_model.dart';
 import 'package:beepgo_customer/services/service_locator.dart';
@@ -39,6 +40,10 @@ class ShuttleDiscoveryScreen extends StatefulWidget {
   final int? openRouteId;
   final String? openDate;
 
+  /// Opened from "book again": the stops of the past trip, selected in advance.
+  final int? openStartStopId;
+  final int? openEndStopId;
+
   const ShuttleDiscoveryScreen({
     Key? key,
     this.areaFilter,
@@ -46,6 +51,8 @@ class ShuttleDiscoveryScreen extends StatefulWidget {
     this.focusSearch = false,
     this.openRouteId,
     this.openDate,
+    this.openStartStopId,
+    this.openEndStopId,
   }) : super(key: key);
 
   @override
@@ -297,17 +304,43 @@ class _ShuttleDiscoveryScreenState extends State<ShuttleDiscoveryScreen> {
   bool _openedRequestedRoute = false;
 
   // "your seat is waiting": open the held departure's route on its day, once
-  void _openRequestedRoute(Map<int, Map<String, dynamic>> groupedByRoute) {
+  Future<void> _openRequestedRoute(Map<int, Map<String, dynamic>> groupedByRoute) async {
     final routeId = widget.openRouteId;
     if (_openedRequestedRoute || routeId == null) return;
     _openedRequestedRoute = true;
-    final tripData = groupedByRoute[routeId];
-    if (tripData == null || !mounted) return;
+    var tripData = groupedByRoute[routeId];
+    if (tripData == null) {
+      final isRtl = Directionality.of(context) == TextDirection.rtl;
+      InAppBanner.show(
+        title: isRtl ? 'لا توجد رحلات متاحة على هذا الخط حاليًا' : 'No trips available on this route right now',
+        type: InAppBannerType.warning,
+      );
+      return;
+    }
+    if (widget.openStartStopId != null) {
+      // book again: same stops, and the round trip choice when the route has one
+      bool supportsRoundTrip = _routeSupportsRoundTrip(tripData);
+      final token = thisAppModel.apiToken;
+      if (!supportsRoundTrip && token != null && token.isNotEmpty) {
+        try {
+          final parents = await RoundTripApi(token).eligibleShuttleParents(routeId).timeout(const Duration(seconds: 4));
+          supportsRoundTrip = parents.isNotEmpty;
+        } catch (_) {}
+      }
+      tripData = {
+        ...tripData,
+        if (supportsRoundTrip) 'is_round_trip': true,
+        'preferred_start_stop_id': widget.openStartStopId,
+        'preferred_end_stop_id': widget.openEndStopId,
+      };
+    }
+    if (!mounted) return;
+    final data = tripData;
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => ShuttleDateTimeSelectionScreen(
-          tripData: tripData,
+          tripData: data,
           userLocation: _userLocation,
           initialDate: widget.openDate,
         ),
