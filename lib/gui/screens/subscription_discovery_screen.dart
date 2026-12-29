@@ -221,6 +221,7 @@ class _SubscriptionDiscoveryScreenState extends State<SubscriptionDiscoveryScree
         roundTripMonthlyDiscountPercent:
             existingRoute.roundTripMonthlyDiscountPercent ??
             route.roundTripMonthlyDiscountPercent,
+        operatingWeekdays: {...existingRoute.operatingWeekdays, ...route.operatingWeekdays},
       );
     }
 
@@ -549,7 +550,10 @@ class _SubscriptionDiscoveryScreenState extends State<SubscriptionDiscoveryScree
       routeTitle: routeTitle,
       routeSubtitle: routeSubtitle,
       previewDates: previewDates,
-      operatingWeekdays: weekdaysInComingWeek(route.occurrences.map((o) => o.plannedDate)),
+      // the weekly days set by route making; the coming dates only when an older server doesn't send them
+      operatingWeekdays: route.operatingWeekdays.isNotEmpty
+          ? route.operatingWeekdays
+          : weekdaysInComingWeek(route.occurrences.map((o) => o.plannedDate)),
       supportsRoundTrip: route.supportsRoundTrip,
       originName: firstStopName,
       destinationName: lastStopName,

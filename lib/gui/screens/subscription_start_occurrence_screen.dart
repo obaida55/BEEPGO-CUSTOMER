@@ -258,18 +258,16 @@ class _SubscriptionStartOccurrenceScreenState
         ? 'اختر تاريخ بداية اشتراكك والمواعيد المناسبة لك'
         : 'Choose your start date and the times that suit you';
 
-    // Recurring subscription days: the weekdays this route operates on during the coming
-    // week (today + 6 days), the same rule as the route card's operating days (Sunday first)
-    final Map<int, String> operatingDays = {};
-    for (final o in adaptedOccurrences) {
-      if (!isInComingWeek(o.plannedDate)) continue;
-      final d = DateTime.tryParse(o.plannedDate);
-      if (d != null) {
-        operatingDays[d.weekday % 7] =
-            intl.DateFormat('EEEE', isRtl ? 'ar' : 'en').format(d);
-      }
-    }
-    final sortedDayKeys = operatingDays.keys.toList()..sort();
+    // Recurring subscription days: the weekly days route making set for the chosen trip (all the
+    // route's trips until one is chosen), Sunday first. The coming dates are used only when an
+    // older server doesn't send them.
+    final tripWeekdays = _selectedOccurrence?.operatingWeekdays ?? const <int>{};
+    final weeklyDays = tripWeekdays.isNotEmpty ? tripWeekdays : route.operatingWeekdays;
+    final recurringDays = (weeklyDays.isNotEmpty
+            ? weeklyDays
+            : weekdaysInComingWeek(adaptedOccurrences.map((o) => o.plannedDate)))
+        .toList()
+      ..sort((a, b) => (a % 7).compareTo(b % 7));
 
     // no plan badge here: weekly / monthly is chosen in a later step
 
@@ -312,11 +310,14 @@ class _SubscriptionStartOccurrenceScreenState
                       });
                     },
                   ),
-                  if (sortedDayKeys.isNotEmpty) ...[
+                  if (recurringDays.isNotEmpty) ...[
                     SizedBox(height: 14.h),
                     _buildRecurringDaysCard(
                       isRtl: isRtl,
-                      days: sortedDayKeys.map((k) => operatingDays[k]!).toList(),
+                      // 1 January 2024 was a Monday, so day N of that month is ISO weekday N
+                      days: recurringDays
+                          .map((w) => intl.DateFormat('EEEE', isRtl ? 'ar' : 'en').format(DateTime(2024, 1, w)))
+                          .toList(),
                     ),
                   ],
                   SizedBox(height: 14.h),

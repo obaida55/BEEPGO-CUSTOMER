@@ -227,6 +227,11 @@ class SubscriptionPlan {
   }
 }
 
+/// ISO weekdays (1 = Mon … 7 = Sun) from the server's `operating_weekdays` list.
+Set<int> _parseWeekdays(dynamic value) => value is List
+    ? value.map((d) => int.tryParse(d.toString())).whereType<int>().toSet()
+    : const <int>{};
+
 class SubscriptionOccurrence {
   final int plannedTripId;
   final String plannedDate;
@@ -249,6 +254,8 @@ class SubscriptionOccurrence {
   final String? destinationStopName;
   final int? durationMinutes;
   final int? roundTripGroupId;
+  /// ISO weekdays this trip runs on every week, as set by route making (empty when unknown).
+  final Set<int> operatingWeekdays;
 
   const SubscriptionOccurrence({
     required this.plannedTripId,
@@ -272,6 +279,7 @@ class SubscriptionOccurrence {
     this.destinationStopName,
     this.durationMinutes,
     this.roundTripGroupId,
+    this.operatingWeekdays = const {},
   });
 
   factory SubscriptionOccurrence.fromJson(
@@ -279,6 +287,7 @@ class SubscriptionOccurrence {
     String? parentTripId,
     String? routeId,
     bool supportsRoundTrip = false,
+    Set<int> operatingWeekdays = const {},
   }) {
     final timingsList = json['stop_timings'] as List<dynamic>? ?? [];
     final parsedTimings = timingsList.map((x) => Map<String, dynamic>.from(x as Map)).toList();
@@ -327,6 +336,7 @@ class SubscriptionOccurrence {
       destinationStopName: json['destination_stop_name']?.toString() ?? lastStopName,
       durationMinutes: json['duration_minutes'] != null ? int.tryParse(json['duration_minutes'].toString()) : null,
       roundTripGroupId: json['round_trip_group_id'] != null ? int.tryParse(json['round_trip_group_id'].toString()) : null,
+      operatingWeekdays: operatingWeekdays,
     );
   }
 
@@ -371,6 +381,8 @@ class SubscriptionRoute {
   final String? returnRouteName;
   final double? roundTripWeeklyDiscountPercent;
   final double? roundTripMonthlyDiscountPercent;
+  /// ISO weekdays the route's trips run on every week, as set by route making (empty when unknown).
+  final Set<int> operatingWeekdays;
 
   const SubscriptionRoute({
     required this.id,
@@ -399,6 +411,7 @@ class SubscriptionRoute {
     this.returnRouteName,
     this.roundTripWeeklyDiscountPercent,
     this.roundTripMonthlyDiscountPercent,
+    this.operatingWeekdays = const {},
   });
 
   factory SubscriptionRoute.fromJson(Map<String, dynamic> json) {
@@ -543,6 +556,8 @@ class SubscriptionRoute {
         : [];
     parsedPlans.sort((a, b) => (a.isWeekly ? 0 : 1).compareTo(b.isWeekly ? 0 : 1));
 
+    final operatingWeekdays = _parseWeekdays(json['operating_weekdays']);
+
     final parsedOccurrences = occurrencesList != null
         ? occurrencesList
             .whereType<Map>()
@@ -551,6 +566,7 @@ class SubscriptionRoute {
                   parentTripId: pTripId ?? tripIdStr,
                   routeId: routeIdStr,
                   supportsRoundTrip: topLevelRt,
+                  operatingWeekdays: operatingWeekdays,
                 ))
             .toList()
         : <SubscriptionOccurrence>[];
@@ -582,6 +598,7 @@ class SubscriptionRoute {
       returnRouteName: returnRouteNameStr,
       roundTripWeeklyDiscountPercent: rtWeeklyDisc,
       roundTripMonthlyDiscountPercent: rtMonthlyDisc,
+      operatingWeekdays: operatingWeekdays,
     );
   }
 
@@ -612,6 +629,7 @@ class SubscriptionRoute {
     String? returnRouteName,
     double? roundTripWeeklyDiscountPercent,
     double? roundTripMonthlyDiscountPercent,
+    Set<int>? operatingWeekdays,
   }) {
     return SubscriptionRoute(
       id: id ?? this.id,
@@ -640,6 +658,7 @@ class SubscriptionRoute {
       returnRouteName: returnRouteName ?? this.returnRouteName,
       roundTripWeeklyDiscountPercent: roundTripWeeklyDiscountPercent ?? this.roundTripWeeklyDiscountPercent,
       roundTripMonthlyDiscountPercent: roundTripMonthlyDiscountPercent ?? this.roundTripMonthlyDiscountPercent,
+      operatingWeekdays: operatingWeekdays ?? this.operatingWeekdays,
     );
   }
 
