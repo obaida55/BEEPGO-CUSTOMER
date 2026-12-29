@@ -63,6 +63,12 @@ class _SubscriptionStopSelectionScreenState extends State<SubscriptionStopSelect
   TripOccurrenceItem? get _effectiveReturn =>
       _returnOverride ?? widget.returnOccurrence;
 
+  // The server sends every coming day. The return day was chosen in the previous
+  // step, so only its times are offered here (else the same time shows once per day).
+  List<TripOccurrenceItem> get _returnsOnChosenDay => _compatibleReturns
+      .where((o) => o.plannedDate == _effectiveReturn?.plannedDate)
+      .toList();
+
   RoundTripApi? _resolveRoundTripApi(BuildContext ctx) {
     if (widget.roundTripApiOverride != null) return widget.roundTripApiOverride;
     try {
@@ -1440,6 +1446,8 @@ class _SubscriptionStopSelectionScreenState extends State<SubscriptionStopSelect
 
     final retPickup = stops['pickup_stop_name']?.toString() ?? '—';
     final retDropoff = stops['dropoff_stop_name']?.toString() ?? '—';
+    final returnsOnDay = _returnsOnChosenDay;
+    final returnDay = formatArabicFullDate(_effectiveReturn?.plannedDate ?? '', isArabic: true);
 
     return Container(
       width: double.infinity,
@@ -1478,12 +1486,12 @@ class _SubscriptionStopSelectionScreenState extends State<SubscriptionStopSelect
             'النزول في العودة: $retDropoff',
             style: TextStyle(fontSize: 12.5.sp, fontWeight: FontWeight.w700, color: _txtPrimary),
           ),
-          if (_compatibleReturns.isNotEmpty) ...[
+          if (returnsOnDay.isNotEmpty) ...[
             SizedBox(height: 12.h),
             Text(
               _returnAutoChanged
-                  ? 'ميعاد العودة اللي اخترته مش بيخدم المحطات دي، فاخترنا أقرب ميعاد متاح. تقدر تغيّره:'
-                  : 'موعد العودة',
+                  ? 'ميعاد العودة اللي اخترته مش بيخدم المحطات دي، فاخترنا أقرب ميعاد متاح: $returnDay'
+                  : 'موعد العودة: $returnDay',
               style: TextStyle(
                 fontSize: 12.sp,
                 fontWeight: FontWeight.w700,
@@ -1494,7 +1502,7 @@ class _SubscriptionStopSelectionScreenState extends State<SubscriptionStopSelect
             Wrap(
               spacing: 8.w,
               runSpacing: 8.h,
-              children: _compatibleReturns.map((o) {
+              children: returnsOnDay.map((o) {
                 final selected = o.plannedTripId == _effectiveReturn?.plannedTripId;
                 return ChoiceChip(
                   label: Text(o.formattedDepartureTime),

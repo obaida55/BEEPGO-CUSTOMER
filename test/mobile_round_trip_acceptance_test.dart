@@ -684,6 +684,18 @@ void main() {
                   'departure_time': '17:30:00',
                   'available_seats': 4,
                 },
+                {
+                  'planned_trip_id': 202,
+                  'planned_date': '2099-09-05',
+                  'departure_time': '19:00:00',
+                  'available_seats': 4,
+                },
+                {
+                  'planned_trip_id': 203,
+                  'planned_date': '2099-09-06',
+                  'departure_time': '17:30:00',
+                  'available_seats': 4,
+                },
               ],
             },
           });
@@ -741,6 +753,11 @@ void main() {
           find.text('النزول في العودة: حلوان - نزول العودة'),
           findsOneWidget,
         );
+        // only the chosen day's times: the next day's 5:30 must not repeat here
+        expect(find.byType(ChoiceChip), findsNWidgets(2));
+        expect(find.widgetWithText(ChoiceChip, '5:30 م'), findsOneWidget);
+        expect(find.widgetWithText(ChoiceChip, '7:00 م'), findsOneWidget);
+        expect(find.textContaining('موعد العودة: السبت 5 سبتمبر'), findsOneWidget);
 
         // Now select incompatible partial-reverse stop -> blocks continuation
         returnCompatible = false;
