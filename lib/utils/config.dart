@@ -17,7 +17,8 @@ class Config {
 
   static String googleApikey = "AIzaSyCJbLRFo-sjGCNJQ4WMYVStJ3nBobW3NTw";
   static String systemName = "BeepGo";
-  static String systemVersion = "1.0.0";
+  // replaced at startup by the real version of the installed app (pubspec.yaml)
+  static String systemVersion = "2.0.0";
   static String systemCompany = "PeoFree ltd.";
   static String developerInfo = "Developed by $systemCompany";
 

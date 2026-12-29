@@ -31,6 +31,7 @@ import 'package:beepgo_customer/utils/time_utils.dart';
 import 'package:beepgo_customer/view_models/this_application_view_model.dart';
 import 'package:beepgo_customer/gui/screens/more_screen.dart';
 import 'package:overlay_support/overlay_support.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 import 'gui/languages/l10n/app_localizations.dart';
 import 'gui/languages/language_constants.dart';
@@ -141,6 +142,13 @@ Future<void> main() async {
   setupServiceLocator();
   WidgetsFlutterBinding.ensureInitialized();
   TimeUtils.init();
+  try {
+    Config.systemVersion = (await PackageInfo.fromPlatform()).version;
+  } catch (e) {
+    if (kDebugMode) {
+      print("App version read error: $e");
+    }
+  }
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
